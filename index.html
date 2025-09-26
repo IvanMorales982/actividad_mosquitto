@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Parqueadero IoT • Dashboard</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root{
+      --bg:#0b1020; --panel:#131a2a; --muted:#9fb0d0; --text:#e7eefc; --accent:#58a6ff;
+      --ok:#18c683; --warn:#ff7272; --border:#1d2740;
+    }
+    *{ box-sizing:border-box }
+    body{ margin:0; font-family: Inter,system-ui,Segoe UI,Roboto,Helvetica,Arial; background:var(--bg); color:var(--text); }
+    .container{ max-width:1100px; margin: 28px auto; padding: 0 20px; }
+    header h1{ margin:0 0 6px 0; font-size: 28px; letter-spacing:.3px }
+    header p{ margin:0; color:var(--muted) }
+    .grid{ display:grid; gap:16px; grid-template-columns: repeat(12, 1fr); margin-top:18px }
+    .card{ background: var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px 16px; }
+    .shadow{ box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+    .row{ display:flex; gap:12px; flex-wrap:wrap; align-items:center }
+    .badge{ padding:4px 8px; border-radius: 999px; font-size:12px; border:1px solid var(--border); background:#0e1526; color: var(--muted) }
+    .status{ font-weight:700 }
+    .ok{ color: var(--ok) } .warn{ color: var(--warn) }
+    label{ font-size: 13px; color: var(--muted) }
+    input[type="text"], input[type="number"], select{
+      background:#0e1526; color:var(--text); border:1px solid var(--border); border-radius:10px; padding:10px 12px;
+      outline:none; min-width: 140px;
+    }
+    input[type="checkbox"]{ transform: scale(1.2) }
+    button{
+      background: linear-gradient(180deg,#60a5ff,#3c82f6); color:white; border:none; padding:10px 16px; border-radius:12px; cursor:pointer; font-weight:600;
+      box-shadow: 0 6px 16px rgba(60,130,246,.35);
+    }
+    button.secondary{ background:#0e1526; color:#d7e3ff; border:1px solid var(--border); box-shadow:none }
+    table{ width:100%; border-collapse: collapse; }
+    th, td{ border-bottom:1px solid var(--border); padding:10px; text-align:center; }
+    thead th{ color:var(--muted); font-weight:600 }
+    tr.occ{ background: #26161c } tr.free{ background:#0f1f17 }
+    .kpi{ font-size:28px; font-weight:700; }
+    .kpi-label{ color: var(--muted); font-size:12px; margin-top:4px }
+    .footer{ color:var(--muted); font-size:12px; margin-top:18px }
+    .sp{ height:8px }
+    @media (max-width: 920px){
+      .grid{ grid-template-columns: repeat(6, 1fr) }
+    }
+    @media (max-width: 640px){
+      .grid{ grid-template-columns: repeat(2, 1fr) }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Parqueadero IoT • Dashboard</h1>
+      <p>Estático (Netlify) con <b>MQTT sobre WebSockets</b> + publicación desde el navegador.</p>
+    </header>
+
+    <!-- Panel de conexión -->
+    <div class="grid">
+      <div class="card shadow" style="grid-column: span 8;">
+        <div class="row" style="justify-content:space-between; gap:18px">
+          <div class="row">
+            <div>
+              <label>Broker (WSS)</label><br>
+              <input id="brokerUrl" type="text" value="wss://test.mosquitto.org:8081/mqtt" style="min-width:320px">
+            </div>
+            <div>
+              <label>Tópico (filtro)</label><br>
+              <input id="topicFilter" type="text" value="ucc/parking/spot/+/telemetry" style="min-width:280px">
+            </div>
+          </div>
+          <div class="row">
+            <span class="badge">ClientID: <span id="cid"></span></span>
+            <span class="status warn" id="conn">Desconectado</span>
+            <button id="btnConnect">Conectar</button>
+            <button class="secondary" id="btnDisconnect">Desconectar</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- KPIs -->
+      <div class="card" style="grid-column: span 4;">
+        <div class="row" style="gap:18px">
+          <div>
+            <div class="kpi" id="tot">0</div>
+            <div class="kpi-label">Total</div>
+          </div>
+          <div>
+            <div class="kpi" id="occ">0</div>
+            <div class="kpi-label">Ocupados</div>
+          </div>
+          <div>
+            <div class="kpi" id="free">0</div>
+            <div class="kpi-label">Libres</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tabla -->
+      <div class="card" style="grid-column: span 8;">
+        <div class="row" style="justify-content:space-between; margin-bottom:8px">
+          <div style="font-weight:700">Puestos</div>
+          <div class="row">
+            <label>Autorefresco: <input id="auto" type="checkbox" checked> </label>
+            <label>Spots simulados: <input id="spots" type="number" min="1" max="50" value="6" style="width:70px"></label>
+            <label>Intervalo (s): <input id="interval" type="number" min="1" max="30" value="2" style="width:70px"></label>
+            <button class="secondary" id="btnSim">Simular datos</button>
+          </div>
+        </div>
+        <table>
+          <thead><tr><th>Puesto</th><th>Estado</th><th>Último TS (UTC)</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+
+      <!-- Publicar manualmente -->
+      <div class="card" style="grid-column: span 4;">
+        <div style="font-weight:700; margin-bottom:8px">Ingresar / Publicar datos (manual)</div>
+        <div class="row">
+          <label>Puesto<br><input id="f_spot" type="number" min="1" value="1"></label>
+          <label>Ocupado<br>
+            <select id="f_occ">
+              <option value="true">Sí</option>
+              <option value="false">No</option>
+            </select>
+          </label>
+          <label>Tópico base<br><input id="f_base" type="text" value="ucc/parking/spot"></label>
+        </div>
+        <div class="sp"></div>
+        <button id="btnPublish">Publicar mensaje</button>
+        <div class="sp"></div>
+        <div class="footer">Se publicará en <code id="pubTopicExample">ucc/parking/spot/1/telemetry</code> con payload JSON.</div>
+      </div>
+
+      <!-- Chart -->
+      <div class="card" style="grid-column: span 12;">
+        <div style="font-weight:700; margin-bottom:8px">Histórico de ocupación (puestos ocupados)</div>
+        <canvas id="chart" height="80"></canvas>
+      </div>
+    </div>
+
+    <div class="footer">Formato de mensaje esperado: <code>{"spot_id": 1, "ts": "...", "occupied": true}</code>. También puedes publicar desde Python u otros clientes MQTT.</div>
+  </div>
+
+  <script>
+    const cid = "ui-" + Math.random().toString(16).slice(2);
+    document.getElementById("cid").textContent = cid;
+    const connEl = document.getElementById("conn");
+
+    let client = null;
+    let simTimer = null;
+    const state = new Map(); // spot_id -> {occupied, ts}
+    const chartCtx = document.getElementById('chart').getContext('2d');
+    const histTimes = [];
+    const histOcc = [];
+    const chart = new Chart(chartCtx, {
+      type: 'line',
+      data: { labels: histTimes, datasets: [{ label:'Ocupados', data: histOcc, borderWidth:2, tension:.3 }]},
+      options: { responsive:true, scales: { y: { beginAtZero:true } } }
+    });
+
+    function setStatus(text, ok){ connEl.textContent = text; connEl.className = ok ? 'status ok' : 'status warn'; }
+    function render(){
+      const rows = document.getElementById("rows");
+      rows.innerHTML = "";
+      const data = Array.from(state.entries()).sort((a,b)=>a[0]-b[0]);
+      let occ = 0;
+      data.forEach(([spot, obj]) => {
+        const occupied = !!obj.occupied;
+        if (occupied) occ++;
+        const tr = document.createElement("tr");
+        tr.className = occupied ? "occ" : "free";
+        tr.innerHTML = `<td>${spot}</td><td>${occupied ? "Ocupado" : "Libre"}</td><td>${obj.ts||""}</td>`;
+        rows.appendChild(tr);
+      });
+      document.getElementById("tot").textContent = data.length;
+      document.getElementById("occ").textContent = occ;
+      document.getElementById("free").textContent = Math.max(0, data.length - occ);
+    }
+    function tickHistory(){
+      const occ = Array.from(state.values()).filter(v=>v.occupied).length;
+      const now = new Date().toLocaleTimeString();
+      histTimes.push(now); histOcc.push(occ);
+      if(histTimes.length>40){ histTimes.shift(); histOcc.shift(); }
+      chart.update();
+    }
+
+    function connect(){
+      const url = document.getElementById("brokerUrl").value.trim();
+      const topic = document.getElementById("topicFilter").value.trim();
+      setStatus("Conectando...", false);
+      client = mqtt.connect(url, { clientId: cid, clean:true, reconnectPeriod: 3000 });
+      client.on("connect", () => {
+        setStatus("Conectado", true);
+        client.subscribe(topic, { qos:0 }, err => err && console.error(err));
+      });
+      client.on("reconnect", () => setStatus("Reconectando...", false));
+      client.on("close", () => setStatus("Desconectado", false));
+      client.on("error", e => console.error("MQTT error:", e));
+      client.on("message", (topic, payload) => {
+        try{
+          const msg = JSON.parse(payload.toString());
+          const id = Number(msg.spot_id);
+          state.set(id, { occupied: !!msg.occupied, ts: msg.ts || new Date().toISOString() });
+          if(document.getElementById("auto").checked) render();
+        }catch(e){ console.warn("Payload no JSON", payload.toString()); }
+      });
+    }
+    function disconnect(){ try{ client && client.end(true) }catch(e){} setStatus("Desconectado", false); }
+
+    // Simulador en navegador
+    function toggleSim(){
+      const n = Math.max(1, Math.min(50, Number(document.getElementById("spots").value||6)));
+      const interval = Math.max(1, Math.min(30, Number(document.getElementById("interval").value||2))) * 1000;
+      if(!client || !client.connected){ alert("Conéctate al broker primero"); return; }
+      if(simTimer){ clearInterval(simTimer); simTimer=null; document.getElementById("btnSim").textContent="Simular datos"; return; }
+      const local = new Map(Array.from({length:n}, (_,i)=>[i+1,false]));
+      document.getElementById("btnSim").textContent="Detener simulación";
+      simTimer = setInterval(()=>{
+        for(let i=1;i<=n;i++){
+          if(Math.random()<0.2) local.set(i, Math.random()<0.55);
+          const payload = { spot_id:i, ts:new Date().toISOString(), occupied: local.get(i) };
+          const topic = `ucc/parking/spot/${i}/telemetry`;
+          client.publish(topic, JSON.stringify(payload), { qos:0 });
+        }
+      }, interval);
+    }
+
+    // Publicación manual
+    function updateExample(){
+      const id = Number(document.getElementById("f_spot").value||1);
+      const base = document.getElementById("f_base").value.trim()||"ucc/parking/spot";
+      document.getElementById("pubTopicExample").textContent = `${base}/${id}/telemetry`;
+    }
+    function publishManual(){
+      if(!client || !client.connected){ alert("Conéctate al broker primero"); return; }
+      const id = Number(document.getElementById("f_spot").value||1);
+      const occ = document.getElementById("f_occ").value === "true";
+      const base = document.getElementById("f_base").value.trim()||"ucc/parking/spot";
+      const topic = `${base}/${id}/telemetry`;
+      const msg = { spot_id:id, ts:new Date().toISOString(), occupied: occ };
+      client.publish(topic, JSON.stringify(msg), { qos:0 });
+      // actualizar vista local
+      state.set(id, { occupied:occ, ts:msg.ts }); render();
+    }
+
+    // UI bindings
+    document.getElementById("btnConnect").addEventListener("click", connect);
+    document.getElementById("btnDisconnect").addEventListener("click", disconnect);
+    document.getElementById("btnSim").addEventListener("click", toggleSim);
+    document.getElementById("btnPublish").addEventListener("click", publishManual);
+    document.getElementById("f_spot").addEventListener("input", updateExample);
+    document.getElementById("f_base").addEventListener("input", updateExample);
+    updateExample();
+    setInterval(()=>{ tickHistory(); if(!document.getElementById("auto").checked) render(); }, 2000);
+  </script>
+</body>
+</html>
